@@ -1,7 +1,7 @@
 /**
- * Scribd Downloader
+ * Academia & Scribd Downloader
  * Popup Logic with i18n
- * @version 1.1  // ← minor version bump to indicate Arabic support
+ * @version 3.0
  */
 
 function updateUI(lang) {
@@ -30,13 +30,12 @@ function updateUI(lang) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-    // Load saved language preference (fallback to 'en' now that we have Arabic)
+    // Load saved language preference (fallback to 'tr' to match content.js & background.js)
     chrome.storage.local.get(['language'], (result) => {
         let lang = result.language;
 
-        // If no saved language → default to 'en' (or 'ar' if you prefer Arabic default)
         if (!lang || !['en', 'tr', 'ar'].includes(lang)) {
-            lang = 'en';  // ← you can change this to 'ar' if you want Arabic as default
+            lang = 'tr';
         }
 
         updateUI(lang);

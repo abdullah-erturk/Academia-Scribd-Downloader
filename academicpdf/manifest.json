@@ -1,7 +1,7 @@
 {
     "manifest_version": 3,
     "name": "Academia & Scribd Downloader",
-    "version": "2.0",
+    "version": "3.0",
     "description": "Professional suite for managing and downloading documents from Academia.edu and Scribd.",
     "permissions": [
         "activeTab",
@@ -55,16 +55,13 @@
     "web_accessible_resources": [
         {
             "resources": [
-                "libs/html2canvas.min.js",
-                "libs/jspdf.umd.min.js",
-                "libs/shim.js",
-                "libs/i18n.js",
                 "icons/icon128.png",
                 "icons/icon48.png",
                 "icons/icon32.png"
             ],
             "matches": [
-                "<all_urls>"
+                "*://*.scribd.com/*",
+                "*://*.academia.edu/*"
             ]
         }
     ]

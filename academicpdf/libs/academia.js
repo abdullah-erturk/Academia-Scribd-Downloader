@@ -16,18 +16,41 @@ const AcademiaLogic = {
         return data.data; // contains title and documentId
     },
 
+    updateFormat: async (docId, format = 'pdf') => {
+        try {
+            await fetch('https://downacademia.net/api/update_format', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ documentId: String(docId), format }),
+            });
+        } catch (e) {
+            // Non-fatal: continue polling even if update_format fails
+        }
+    },
+
     checkStatus: async (docId) => {
-        const response = await fetch(`https://downacademia.net/api/check_status?id=${docId}`);
+        const response = await fetch(`https://downacademia.net/api/check_status?id=${encodeURIComponent(docId)}`);
         if (!response.ok) throw new Error(`Status check failed: ${response.status}`);
         const data = await response.json();
         return data;
     },
 
     pollForDownloadUrl: async (docId) => {
-        for (let i = 0; i < 12; i++) {
+        for (let i = 0; i < 20; i++) {
             const statusData = await AcademiaLogic.checkStatus(docId);
-            if (statusData.success && statusData.data?.status === 'completed') {
-                return statusData.data.file?.url || '';
+            const status = statusData.data?.status;
+            if (statusData.success && status === 'completed') {
+                let fileUrl = statusData.data.file?.url || '';
+                if (fileUrl && fileUrl.includes('/writable/uploads/')) {
+                    fileUrl = fileUrl.replace('/writable/uploads/', '/downloads/');
+                }
+                if (!fileUrl) {
+                    throw new Error('Download URL missing from server response');
+                }
+                return fileUrl;
+            }
+            if (status === 'failed' || status === 'error') {
+                throw new Error(statusData.message || 'Server failed to process document');
             }
             await new Promise((r) => setTimeout(r, 2000));
         }

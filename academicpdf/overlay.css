@@ -1,5 +1,4 @@
-/* overlay.css - v2.5.6 (Premium Rebrand) */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+/* overlay.css - v3.0 */
 
 #sdl-overlay {
     position: fixed !important;
@@ -7,7 +6,7 @@
     bottom: 30px;
     right: 30px;
     z-index: 2147483647 !important;
-    font-family: 'Inter', system-ui, -apple-system, sans-serif !important;
+    font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif !important;
     pointer-events: none;
     transition: opacity 0.3s ease, top 0.35s cubic-bezier(0.2, 0.8, 0.2, 1), left 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) !important;
 }
@@ -28,18 +27,28 @@
     border: 1px solid rgba(255, 255, 255, 0.1) !important;
     border-radius: 12px !important;
     box-shadow: 0 32px 64px -12px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.1) !important;
-    padding: 20px !important;
+    padding: 16px !important;
     width: 340px !important;
     min-width: 340px !important;
     max-width: 340px !important;
-    min-height: 240px !important;
-    max-height: calc(100vh - 40px) !important;
+    min-height: 0 !important;
+    height: auto !important;
+    max-height: calc(100vh - 20px) !important;
+    overflow-x: hidden !important;
     overflow-y: auto !important;
+    scrollbar-width: none !important;
+    -ms-overflow-style: none !important;
     display: flex !important;
     flex-direction: column !important;
-    gap: 16px !important;
+    gap: 12px !important;
     animation: sdl-entry 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
-    transition: width 0.35s cubic-bezier(0.2, 0.8, 0.2, 1), height 0.35s cubic-bezier(0.2, 0.8, 0.2, 1), padding 0.35s cubic-bezier(0.2, 0.8, 0.2, 1), gap 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) !important;
+    transition: width 0.35s cubic-bezier(0.2, 0.8, 0.2, 1), padding 0.35s cubic-bezier(0.2, 0.8, 0.2, 1), gap 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) !important;
+}
+
+.sdl-glass::-webkit-scrollbar {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
 }
 
 @keyframes sdl-entry {
@@ -59,7 +68,7 @@
     display: flex !important;
     justify-content: space-between !important;
     align-items: center !important;
-    padding-bottom: 12px !important;
+    padding-bottom: 10px !important;
     border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
     cursor: pointer !important;
     transition: background 0.2s ease !important;
@@ -128,6 +137,7 @@
     max-width: 240px !important;
     min-height: 0 !important;
     height: auto !important;
+    overflow: hidden !important;
 }
 
 .sdl-glass.sdl-minimized .sdl-header {
@@ -147,9 +157,9 @@
 .sdl-info-grid {
     display: flex !important;
     flex-direction: column !important;
-    gap: 10px !important;
+    gap: 7px !important;
     background: rgba(255, 255, 255, 0.04) !important;
-    padding: 12px !important;
+    padding: 10px 12px !important;
     border-radius: 8px !important;
 }
 
@@ -200,10 +210,14 @@
     font-size: 11px !important;
     font-weight: 600 !important;
     color: rgba(255, 255, 255, 0.6) !important;
-    margin-bottom: 6px !important;
+    margin-bottom: 2px !important;
     text-transform: uppercase !important;
     letter-spacing: 0.05em !important;
-    min-height: 14px !important;
+    min-height: 0 !important;
+}
+
+.sdl-progress-status:empty {
+    display: none !important;
 }
 
 .sdl-scroll-notice {
@@ -211,7 +225,7 @@
     color: #ffd54f !important;
     text-align: center !important;
     font-weight: 600 !important;
-    margin-bottom: 4px !important;
+    margin: 0 !important;
     opacity: 0.9;
 }
 
@@ -219,7 +233,7 @@
 .sdl-actions {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 9px;
 }
 
 /* Button & Tooltip */
@@ -235,7 +249,7 @@
     color: #fff !important;
     font-weight: 600 !important;
     font-size: 13px !important;
-    padding: 14px 16px !important;
+    padding: 11px 14px !important;
     cursor: pointer !important;
     transition: all 0.2s !important;
     text-align: left !important;
@@ -441,4 +455,48 @@
         opacity: 1;
         transform: translateY(0);
     }
+}
+
+/* Verification tab quick-open button */
+.sdl-focus-tab-btn {
+    width: 100% !important;
+    margin-top: 4px !important;
+    padding: 7px 10px !important;
+    border-radius: 6px !important;
+    border: 1px solid rgba(255, 213, 79, 0.45) !important;
+    background: rgba(255, 213, 79, 0.14) !important;
+    color: #ffd54f !important;
+    font-size: 11px !important;
+    font-weight: 600 !important;
+    cursor: pointer !important;
+    text-align: center !important;
+    transition: background 0.2s ease !important;
+}
+
+.sdl-focus-tab-btn:hover {
+    background: rgba(255, 213, 79, 0.24) !important;
+}
+
+.sdl-focus-tab-btn[hidden] {
+    display: none !important;
+}
+
+/* RTL Support (Arabic) */
+#sdl-overlay.sdl-rtl {
+    direction: rtl !important;
+    text-align: right !important;
+}
+
+#sdl-overlay.sdl-rtl .sdl-btn {
+    text-align: right !important;
+}
+
+#sdl-overlay.sdl-rtl .sdl-truncate {
+    text-align: left !important;
+}
+
+#sdl-overlay.sdl-rtl .sdl-warning-text,
+#sdl-overlay.sdl-rtl .sdl-progress-status,
+#sdl-overlay.sdl-rtl .sdl-hq-toast {
+    text-align: right !important;
 }
