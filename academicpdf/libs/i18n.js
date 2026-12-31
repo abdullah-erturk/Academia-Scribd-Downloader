@@ -1,7 +1,7 @@
 /**
- * Scribd Downloader
+ * Academia & Scribd Downloader
  * Translations Library
- * @version 2.4.1
+ * @version 3.0
  */
 
 const I18n = {
@@ -68,17 +68,24 @@ const I18n = {
                 academia_failed: "Failed to download from Academia."
             },
             feedback_pause: "⚠️ Keep this tab open",
-            feedback_desc: "You can use your PC or change windows, just don't close this tab until the process finishes."
+            feedback_desc: "You can use your PC or change windows, just don't close this tab until the process finishes.",
+            show_tab: "Open Verification Tab"
         },
         toast: {
             init: { title: "Starting", desc: "Connecting to server..." },
-            verify: { title: "Security Verification", desc: "Solving Cloudflare protection..." },
+            verify: { title: "Security Verification", desc: "Checking Cloudflare security..." },
+            verify_manual: { title: "Verification Required", desc: "Please complete the security check in the opened tab." },
             verify_done: { title: "Verification Complete", desc: "Accessing document..." },
+            direct: { title: "Ready to Download", desc: "Starting download..." },
             wait: { title: "Generating Download Link", desc: "Synchronizing with external server..." },
             redirect: { title: "Redirecting", desc: "Entering final download phase..." },
             analyzing: { title: "Analyzing Document", desc: "Locating PDF data stream..." },
             validating: { title: "Verifying Integrity", desc: "Checking file size and format..." },
             success: { title: "Document Validated!", desc: "Download has started." },
+            error_detected: {
+                title: "Document Error",
+                desc: "The viewer reported an error loading this document."
+            },
             error_damaged: {
                 title: "File Unavailable",
                 desc: "The original PDF is empty or corrupted.",
@@ -144,17 +151,24 @@ const I18n = {
                 academia_failed: "Academia'dan indirme başarısız oldu."
             },
             feedback_pause: "⚠️ Lütfen bu sekmeyi açık tutun",
-            feedback_desc: "Bilgisayarınızı kullanmaya devam edebilirsiniz ancak tarama bitene kadar bu sekmeyi kapatmayın veya üzerine başka bir sekme açmayın."
+            feedback_desc: "Bilgisayarınızı kullanmaya devam edebilirsiniz ancak tarama bitene kadar bu sekmeyi kapatmayın veya üzerine başka bir sekme açmayın.",
+            show_tab: "Doğrulama Sekmesini Göster"
         },
         toast: {
             init: { title: "Başlatılıyor", desc: "Sunucuya bağlanılıyor..." },
-            verify: { title: "Güvenlik Doğrulaması", desc: "Cloudflare koruması aşılıyor..." },
+            verify: { title: "Güvenlik Doğrulaması", desc: "Cloudflare güvenlik kontrolü yapılıyor..." },
+            verify_manual: { title: "Doğrulama Gerekli", desc: "Lütfen açılan sekmede güvenlik doğrulamasını tamamlayın." },
             verify_done: { title: "Doğrulama Tamamlandı", desc: "Dokümana erişiliyor..." },
+            direct: { title: "İndirmeye Hazır", desc: "İndirme başlatılıyor..." },
             wait: { title: "İndirme Bağlantısı Oluşturuluyor", desc: "Harici sunucu ile senkronize ediliyor..." },
             redirect: { title: "Yönlendiriliyor", desc: "İndirme aşamasına geçiliyor..." },
             analyzing: { title: "Doküman Analiz Ediliyor", desc: "PDF veri akışı bulunuyor..." },
             validating: { title: "Bütünlük Doğrulanıyor", desc: "Dosya boyutu ve formatı kontrol ediliyor..." },
             success: { title: "Doküman Doğrulandı!", desc: "İndirme başladı." },
+            error_detected: {
+                title: "Doküman Hatası",
+                desc: "Görüntüleyici bu dokümanı yüklerken hata bildirdi."
+            },
             error_damaged: {
                 title: "Dosya Mevcut Değil",
                 desc: "Orijinal PDF boş veya bozuk.",
@@ -227,17 +241,24 @@ const I18n = {
                 academia_failed: "فشل التنزيل من أكاديميا."
             },
             feedback_pause: "⚠️ احتفظ بهذه التبويبة مفتوحة",
-            feedback_desc: "يمكنك استخدام جهازك أو تغيير النوافذ، فقط لا تغلق هذه التبويبة حتى تنتهي العملية."
+            feedback_desc: "يمكنك استخدام جهازك أو تغيير النوافذ، فقط لا تغلق هذه التبويبة حتى تنتهي العملية.",
+            show_tab: "فتح تبويبة التحقق"
         },
         toast: {
             init: { title: "جاري البدء", desc: "جاري الاتصال بالخادم..." },
-            verify: { title: "التحقق الأمني", desc: "جاري حل حماية Cloudflare..." },
+            verify: { title: "التحقق الأمني", desc: "جاري فحص التحقق الأمني من Cloudflare..." },
+            verify_manual: { title: "مطلوب تحقق", desc: "يرجى إكمال التحقق الأمني في التبويبة المفتوحة." },
             verify_done: { title: "اكتمل التحقق", desc: "جاري الوصول إلى المستند..." },
+            direct: { title: "جاهز للتنزيل", desc: "جاري بدء التنزيل..." },
             wait: { title: "جاري إنشاء رابط التنزيل", desc: "جاري المزامنة مع الخادم الخارجي..." },
             redirect: { title: "جاري إعادة التوجيه", desc: "جاري الدخول إلى مرحلة التنزيل النهائية..." },
             analyzing: { title: "جاري تحليل المستند", desc: "جاري تحديد تدفق بيانات PDF..." },
             validating: { title: "جاري التحقق من السلامة", desc: "جاري فحص حجم الملف والصيغة..." },
             success: { title: "تم التحقق من المستند!", desc: "بدأ التنزيل." },
+            error_detected: {
+                title: "خطأ في المستند",
+                desc: "أبلغ العارض عن خطأ أثناء تحميل هذا المستند."
+            },
             error_damaged: {
                 title: "الملف غير متاح",
                 desc: "ملف PDF الأصلي فارغ أو تالف.",
@@ -253,5 +274,6 @@ if (typeof module !== 'undefined' && module.exports) {
     module.exports = I18n;
 } else if (typeof window !== 'undefined') {
     window.I18n = I18n; // Content Script / Popup
+} else if (typeof self !== 'undefined') {
+    self.I18n = I18n; // Service Worker
 }
-// El Service Worker maneja esto por separado con su copia embebida en background.js

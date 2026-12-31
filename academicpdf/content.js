@@ -1,7 +1,7 @@
 /**
- * Scribd Downloader
+ * Academia & Scribd Downloader
  * Content Script with i18n
- * @version 2.4.0
+ * @version 3.0
  */
 
 // I18n loaded from libs/i18n.js
@@ -79,100 +79,121 @@ const Utils = {
     return null;
   },
   getCleanFilename: () => {
+    const isGenericTitle = (str) => {
+      if (!str) return true;
+      const s = str.trim().toLowerCase();
+      return s.length <= 3 || ['documento', 'document', 'scribd', 'academia', 'academia.edu', 'embeds', 'read', 'content', 'pdf', 'untitled'].includes(s);
+    };
+
     try {
       // 1. Check cache first (essential for embed views)
-      if (AppState.cachedName && AppState.cachedName !== "documento") {
+      if (!isGenericTitle(AppState.cachedName)) {
         return AppState.cachedName;
       }
 
-      // 2. URL Slug detection (Very reliable for Scribd main pages)
-      try {
-        const url = window.location.href;
-        const slugMatch = url.match(/\/document\/\d+\/([^\/?#]+)/) || url.match(/\/doc\/\d+\/([^\/?#]+)/);
-        if (slugMatch && slugMatch[1]) {
-          const slug = decodeURIComponent(slugMatch[1]).replace(/[_-]/g, ' ').trim();
-          // Ignore generic words that often appear in slugs
-          if (slug && slug.length > 3 && !['embeds', 'read', 'content'].includes(slug.toLowerCase())) {
-            console.log('[SPD] Title from slug:', slug);
-            return sanitizeFilename(slug);
-          }
-        }
-      } catch (e) {
-        console.warn('[SPD] URL Slug parsing failed for string, falling back to JSON-LD');
-      }
-
-      // 3. JSON-LD (Extremely reliable for main pages)
-      const ldJson = document.querySelector('script[type="application/ld+json"]');
-      if (ldJson) {
+      // 2. JSON-LD (Scan all blocks; preserves exact Unicode/Turkish/Arabic title on main pages)
+      const ldScripts = document.querySelectorAll('script[type="application/ld+json"]');
+      for (const ldJson of ldScripts) {
         try {
-          const data = JSON.parse(ldJson.innerText);
-          const name = data.name || data.headline || (data['@graph'] && data['@graph'].find(o => o.name)?.name);
-          if (name && name.length > 3) {
-            console.log('[SPD] Title from JSON-LD:', name);
-            return sanitizeFilename(name);
+          const parsed = JSON.parse(ldJson.innerText);
+          const items = Array.isArray(parsed) ? parsed : (parsed['@graph'] ? [parsed, ...parsed['@graph']] : [parsed]);
+          for (const item of items) {
+            if (!item || typeof item !== 'object') continue;
+            const type = String(item['@type'] || '').toLowerCase();
+            if (type === 'organization' || type === 'website' || type === 'breadcrumblist') continue;
+            const raw = item.name || item.headline;
+            const cleaned = raw ? sanitizeFilename(raw) : '';
+            if (!isGenericTitle(cleaned)) {
+              console.log('[SPD] Title from JSON-LD:', cleaned);
+              return cleaned;
+            }
           }
         } catch (e) { }
       }
 
-      // 4. Metadata tags (Best cross-platform fallback)
-      const metaTitle = document.querySelector('meta[property="og:title"]') || 
-                        document.querySelector('meta[name="twitter:title"]') ||
-                        document.querySelector('meta[name="title"]');
-      if (metaTitle && metaTitle.content.trim()) {
-        const cleaned = metaTitle.content.replace(/[\s-·•|]*Scribd[\s-·•|]*/gi, '')
-                                         .replace(/Read online for free/gi, '')
-                                         .replace(/Scribd/gi, '')
-                                         .trim();
-        if (cleaned && cleaned.length > 3) {
-          console.log('[SPD] Title from meta:', cleaned);
-          return sanitizeFilename(cleaned);
-        }
-      }
-
-      // 5. Academia.edu Title Detection
-      if (window.location.host.includes('academia.edu')) {
-        const h1 = document.querySelector('h1');
-        if (h1 && h1.innerText.trim()) return sanitizeFilename(h1.innerText.trim());
-      }
-
-      // 6. Scribd Title Detection - More robust selectors (including dynamic ones)
-      const selectors = [
-        '.doc_title',
-        'h1.title',
-        'h1[class*="FEwI7T"]', // CSS Module variant
-        '[data-e2e="doc_page_title"]',
-        '.document_title',
-        '.header-title',
-        'span.title_text',
-        '.doc_name'
-      ];
-      
-      for (const selector of selectors) {
-        const el = document.querySelector(selector);
-        if (el && el.innerText.trim()) {
-          const txt = el.innerText.trim();
-          if (txt.length > 2) {
-            console.log('[SPD] Title from selector:', selector, txt);
-            return sanitizeFilename(txt);
+      // 3. Metadata tags (Best cross-platform Unicode title)
+      const metaTags = [
+        document.querySelector('meta[property="og:title"]'),
+        document.querySelector('meta[name="twitter:title"]'),
+        document.querySelector('meta[name="title"]')
+      ].filter(Boolean);
+      for (const metaTitle of metaTags) {
+        if (metaTitle.content && metaTitle.content.trim()) {
+          const cleaned = sanitizeFilename(
+            metaTitle.content
+              .replace(/[\s-·•|]*Scribd[\s-·•|]*/gi, ' ')
+              .replace(/[\s-·•|]*Academia\.edu[\s-·•|]*/gi, ' ')
+              .replace(/Read online for free/gi, '')
+              .replace(/\(PDF\)/gi, '')
+              .trim()
+          );
+          if (!isGenericTitle(cleaned)) {
+            console.log('[SPD] Title from meta:', cleaned);
+            return cleaned;
           }
         }
       }
 
-      const embedTitle = document.querySelector('.title');
-      if (embedTitle && embedTitle.innerText.trim()) return sanitizeFilename(embedTitle.innerText.trim());
+      // 4. Academia.edu Title Detection
+      if (window.location.host.includes('academia.edu')) {
+        const acadSelectors = ['h1', '.work-title', '[data-testid="work-title"]', '.js-work-title'];
+        for (const sel of acadSelectors) {
+          const el = document.querySelector(sel);
+          const txt = el ? sanitizeFilename(el.innerText) : '';
+          if (!isGenericTitle(txt)) return txt;
+        }
+      }
+
+      // 5. Scribd Title Detection - DOM selectors (preserves real Unicode title)
+      const selectors = [
+        '.doc_title',
+        'h1.title',
+        'h1[class*="FEwI7T"]',
+        '[data-e2e="doc_page_title"]',
+        '.document_title',
+        '.header-title',
+        'span.title_text',
+        '.doc_name',
+        'h1',
+        '.title'
+      ];
+      
+      for (const selector of selectors) {
+        const el = document.querySelector(selector);
+        const txt = el ? sanitizeFilename(el.innerText) : '';
+        if (!isGenericTitle(txt)) {
+          console.log('[SPD] Title from selector:', selector, txt);
+          return txt;
+        }
+      }
+
+      // 6. URL Slug fallback (both Scribd & Academia)
+      try {
+        const url = window.location.href;
+        const slugMatch = url.match(/\/document\/\d+\/([^\/?#]+)/)
+          || url.match(/\/doc\/\d+\/([^\/?#]+)/)
+          || url.match(/academia\.edu\/\d+\/([^\/?#]+)/);
+        if (slugMatch && slugMatch[1]) {
+          const slug = sanitizeFilename(decodeURIComponent(slugMatch[1]).replace(/[_-]/g, ' '));
+          if (!isGenericTitle(slug)) {
+            console.log('[SPD] Title from slug:', slug);
+            return slug;
+          }
+        }
+      } catch (e) { }
       
       // 7. document.title fallback
       let docTitle = document.title || "documento";
-      // Filter out site names and generic prefixes
-      docTitle = docTitle.replace(/[\s-·•|]*Scribd[\s-·•|]*/gi, '')
+      docTitle = docTitle.replace(/[\s-·•|]*Scribd[\s-·•|]*/gi, ' ')
                         .replace(/Read online for free/gi, '')
                         .replace(/Lea en línea gratis/gi, '')
-                        .replace(/[\s-·•|]*Academia\.edu[\s-·•|]*/gi, '')
+                        .replace(/[\s-·•|]*Academia\.edu[\s-·•|]*/gi, ' ')
+                        .replace(/\(PDF\)/gi, '')
                         .trim();
       
       const finalName = sanitizeFilename(docTitle);
       console.log('[SPD] Fallback title:', finalName);
-      return (finalName && finalName.length > 3) ? finalName : "documento";
+      return !isGenericTitle(finalName) ? finalName : "documento";
     } catch (e) { return `documento_${Date.now()}`; }
   },
   saveDocName: (id, name, fullUrl) => {
@@ -189,29 +210,62 @@ const Utils = {
       });
     });
   },
+  hydrateLazyImages: (container) => {
+    const imgs = Array.from(container.querySelectorAll('img, .absimg'));
+    for (const img of imgs) {
+      const lazySrc = img.getAttribute('orig') || img.dataset.lazy || img.dataset.src;
+      if (lazySrc && (!img.src || img.src.includes('clear.alpha.png') || img.src.startsWith('data:image/gif'))) {
+        img.src = lazySrc;
+      }
+    }
+  },
   waitForImages: async (container) => {
     // Specifically target Scribd's lazy images (.absimg) and regular imgs
+    Utils.hydrateLazyImages(container);
     const imgs = Array.from(container.querySelectorAll('img, .absimg'));
     console.log(`[SPD-DEBUG] Waiting for ${imgs.length} images...`);
     
     const promises = imgs.map(img => {
-      // Force loading for Scribd lazy images if they have data-lazy but no src
-      if (img.dataset.lazy && (!img.src || img.src.includes('clear.alpha.png'))) {
-          img.src = img.dataset.lazy;
+      if (img.complete && img.naturalHeight !== 0) {
+        return typeof img.decode === 'function' ? img.decode().catch(() => {}) : Promise.resolve();
       }
-
-      if (img.complete && img.naturalHeight !== 0) return Promise.resolve();
       return new Promise(resolve => {
-        img.onload = img.onerror = () => {
-             // Second check for naturalHeight to ensure it's not a broken placeholder
-             if (img.naturalHeight > 0 || img.tagName === 'DIV') resolve();
-             else setTimeout(resolve, 500); // Small grace period for late renders
+        const done = () => {
+          if (img.naturalHeight > 0 || img.tagName === 'DIV') resolve();
+          else setTimeout(resolve, 400);
         };
+        img.onload = done;
+        img.onerror = done;
         // Safety timeout for individual images
         setTimeout(resolve, 5000);
       });
     });
     await Promise.all(promises);
+  },
+  rasterizeSvgToPng: (svgDataUrl, width, height) => {
+    return new Promise((resolve) => {
+      if (!svgDataUrl) return resolve(null);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const baseW = Math.round(width || img.naturalWidth || 900);
+          const baseH = Math.round(height || img.naturalHeight || 1273);
+          const scale = Math.min(2, 2400 / Math.max(baseW, baseH, 1));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(baseW * scale));
+          canvas.height = Math.max(1, Math.round(baseH * scale));
+          const ctx = canvas.getContext('2d');
+          // Keep background transparent so underlying/overlay layers composite cleanly
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/png'));
+        } catch (e) {
+          console.warn('[SPD-DEBUG] SVG->PNG rasterize failed:', e);
+          resolve(null);
+        }
+      };
+      img.onerror = () => resolve(null);
+      img.src = svgDataUrl;
+    });
   },
   inlineObjectSvgs: async (container) => {
     console.log('[SPD-DEBUG] Rasterizing SVG objects with DOM parser:', container);
@@ -220,11 +274,21 @@ const Utils = {
       try {
         const url = obj.data;
         if (!url) continue;
+        const objRect = obj.getBoundingClientRect();
         console.log('[SPD-DEBUG] Fetching SVG:', url);
         const response = await Utils.sendMessageAsync({ action: "fetch_text", url: url });
         if (response.success && response.data) {
           const parser = new DOMParser();
           const svgDoc = parser.parseFromString(response.data, 'image/svg+xml');
+          const svgRoot = svgDoc.documentElement;
+          if (svgRoot && svgRoot.tagName.toLowerCase() === 'svg') {
+            if (objRect.width > 0 && objRect.height > 0) {
+              const curW = svgRoot.getAttribute('width') || '';
+              const curH = svgRoot.getAttribute('height') || '';
+              if (!curW || curW.includes('%')) svgRoot.setAttribute('width', String(Math.round(objRect.width)));
+              if (!curH || curH.includes('%')) svgRoot.setAttribute('height', String(Math.round(objRect.height)));
+            }
+          }
           
           // Preload images inside the SVG document
           const internalImages = Array.from(svgDoc.querySelectorAll('image, img'));
@@ -246,17 +310,19 @@ const Utils = {
           const serializer = new XMLSerializer();
           const updatedSvgText = serializer.serializeToString(svgDoc);
           const base64Svg = btoa(unescape(encodeURIComponent(updatedSvgText)));
-          const dataUrl = `data:image/svg+xml;base64,${base64Svg}`;
+          const svgDataUrl = `data:image/svg+xml;base64,${base64Svg}`;
+          // Convert SVG to transparent 2x PNG so html2canvas renders logos & table borders reliably
+          const pngDataUrl = await Utils.rasterizeSvgToPng(svgDataUrl, objRect.width, objRect.height);
 
           const imgEl = document.createElement('img');
-          imgEl.src = dataUrl;
-          imgEl.setAttribute('width', obj.width || obj.getAttribute('width') || '100%');
-          imgEl.setAttribute('height', obj.height || obj.getAttribute('height') || '100%');
+          imgEl.src = pngDataUrl || svgDataUrl;
+          imgEl.setAttribute('width', obj.width || obj.getAttribute('width') || (objRect.width ? String(Math.round(objRect.width)) : '100%'));
+          imgEl.setAttribute('height', obj.height || obj.getAttribute('height') || (objRect.height ? String(Math.round(objRect.height)) : '100%'));
           imgEl.style.cssText = obj.style.cssText;
           imgEl.className = obj.className;
           
           obj.parentNode.replaceChild(imgEl, obj);
-          console.log('[SPD-DEBUG] Rasterized SVG successfully with DOM preloader.');
+          console.log('[SPD-DEBUG] Rasterized SVG to PNG successfully.');
         }
       } catch (e) {
         console.error('[SPD-DEBUG] SVG rasterization failed:', e);
@@ -290,7 +356,13 @@ const Utils = {
                   el.setAttribute('xlink:href', response.data);
                   console.log('[SPD-DEBUG] Updated SVG <image> with Base64');
                 } else {
-                  el.src = response.data;
+                  let finalSrc = response.data;
+                  if (finalSrc.startsWith('data:image/svg+xml')) {
+                    const elRect = el.getBoundingClientRect();
+                    const pngSrc = await Utils.rasterizeSvgToPng(finalSrc, elRect.width, elRect.height);
+                    if (pngSrc) finalSrc = pngSrc;
+                  }
+                  el.src = finalSrc;
                   console.log('[SPD-DEBUG] Updated <img> with Base64');
                 }
               } else {
@@ -321,12 +393,9 @@ const Utils = {
         }
       } catch (e) { }
 
-      // 3. Recursive traversal (including Shadow DOM)
+      // 3. Traverse Shadow DOM if present (TreeWalker already visits regular children)
       if (el.shadowRoot) {
         await traverse(el.shadowRoot);
-      }
-      for (const child of el.children) {
-        await processElement(child);
       }
     };
 
@@ -353,64 +422,69 @@ const PDFHandler = {
     doc.spdFirstPage = true;
     return doc;
   },
-  // Método legado (no se usa ya en el flujo principal pero se conserva por compatibilidad)
-  addPage: (doc, imgData, rect) => {
-    return new Promise((resolve, reject) => {
+  // Rasterizes SVG / WebP / arbitrary image data URLs into high-res JPEG for jsPDF compatibility
+  rasterizeImageDataUrl: (dataUrl, targetW = 1240, targetH = 1754) => {
+    return new Promise((resolve) => {
+      if (!dataUrl || typeof dataUrl !== 'string') return resolve(null);
       const img = new Image();
       img.onload = () => {
         try {
+          const natW = img.naturalWidth || targetW;
+          const natH = img.naturalHeight || targetH;
+          if (!natW || !natH) return resolve(null);
+          const scale = Math.min(2, 2400 / Math.max(natW, natH, 1));
+          const w = Math.max(1, Math.round(natW * Math.max(1, scale)));
+          const h = Math.max(1, Math.round(natH * Math.max(1, scale)));
           const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
           const ctx = canvas.getContext('2d');
-          const dpr = window.devicePixelRatio || 1;
-          let sx = rect.x * dpr, sy = rect.y * dpr, sw = rect.width * dpr, sh = rect.height * dpr;
-          canvas.width = sw; canvas.height = sh;
-          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
-          const A4_W = 595.28; const A4_H = 841.89;
-          doc.addPage([A4_W, A4_H]);
-          const scale = (A4_W - 20) / sw; const printH = sh * scale; const printW = A4_W - 20;
-          if (printH <= A4_H) {
-            const posY = (A4_H - printH) / 2;
-            doc.addImage(canvas.toDataURL('image/png'), 'PNG', 10, posY, printW, printH, undefined, 'SLOW');
-          } else {
-            const scaleH = (A4_H - 20) / sh; const printW_H = sw * scaleH; const posX = (A4_W - printW_H) / 2;
-            doc.addImage(canvas.toDataURL('image/png'), 'PNG', posX, 10, printW_H, A4_H - 20, undefined, 'SLOW');
-          }
-          resolve();
-        } catch (err) { reject(err); }
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL('image/jpeg', 0.92));
+        } catch (e) {
+          console.warn('[SPD] Rasterize failed:', e);
+          resolve(null);
+        }
       };
-      img.onerror = () => reject(new Error("Image Load Error"));
-      img.src = imgData;
+      img.onerror = () => resolve(null);
+      img.src = dataUrl;
     });
   },
   // Recibe el data-URL ya renderizado por html2canvas (recortado al elemento).
   // No necesita img.onload porque el data-URL ya está listo.
-  addPageFromCanvas: (doc, dataUrl, rect) => {
-    return new Promise((resolve, reject) => {
-      try {
-        if (!dataUrl || dataUrl.length < 100) return resolve();
+  addPageFromCanvas: async (doc, dataUrl, rect) => {
+    if (!dataUrl || dataUrl.length < 100) return;
 
-        const A4_W = 595.28; const A4_H = 841.89;
-        const sw = Math.max(1, rect.width); const sh = Math.max(1, rect.height);
-        
-        if (doc.spdFirstPage) {
-            doc.spdFirstPage = false;
-        } else {
-            doc.addPage([A4_W, A4_H]);
-        }
+    const A4_W = 595.28; const A4_H = 841.89;
+    const sw = Math.max(1, rect.width); const sh = Math.max(1, rect.height);
 
-        const scale = (A4_W - 20) / sw; const printH = sh * scale; const printW = A4_W - 20;
-        const imgFormat = dataUrl.startsWith('data:image/png') ? 'PNG' : 'JPEG';
+    // jsPDF only accepts PNG or JPEG reliably; rasterize SVG / WebP / other formats first
+    let safeDataUrl = dataUrl;
+    const isPng = safeDataUrl.startsWith('data:image/png');
+    const isJpeg = safeDataUrl.startsWith('data:image/jpeg') || safeDataUrl.startsWith('data:image/jpg');
+    if (!isPng && !isJpeg) {
+      safeDataUrl = await PDFHandler.rasterizeImageDataUrl(safeDataUrl, sw * 2, sh * 2);
+      if (!safeDataUrl) return;
+    }
 
-        if (printH <= A4_H) {
-          const posY = (A4_H - printH) / 2;
-          doc.addImage(dataUrl, imgFormat, 10, posY, printW, printH, undefined, 'SLOW');
-        } else {
-          const scaleH = (A4_H - 20) / sh; const printW_H = sw * scaleH; const posX = (A4_W - printW_H) / 2;
-          doc.addImage(dataUrl, imgFormat, posX, 10, printW_H, A4_H - 20, undefined, 'SLOW');
-        }
-        resolve();
-      } catch (err) { reject(err); }
-    });
+    if (doc.spdFirstPage) {
+      doc.spdFirstPage = false;
+    } else {
+      doc.addPage([A4_W, A4_H]);
+    }
+
+    const scale = (A4_W - 20) / sw; const printH = sh * scale; const printW = A4_W - 20;
+    const imgFormat = safeDataUrl.startsWith('data:image/png') ? 'PNG' : 'JPEG';
+
+    if (printH <= A4_H) {
+      const posY = (A4_H - printH) / 2;
+      doc.addImage(safeDataUrl, imgFormat, 10, posY, printW, printH, undefined, 'SLOW');
+    } else {
+      const scaleH = (A4_H - 20) / sh; const printW_H = sw * scaleH; const posX = (A4_W - printW_H) / 2;
+      doc.addImage(safeDataUrl, imgFormat, posX, 10, printW_H, A4_H - 20, undefined, 'SLOW');
+    }
   }
 };
 
@@ -418,12 +492,31 @@ async function captureElementWithHtml2Canvas(element) {
   if (typeof html2canvas !== 'function') {
     throw new Error('html2canvas no disponible. Recarga la extensión (F5).');
   }
+  if (document.fonts && document.fonts.ready) {
+    try { await document.fonts.ready; } catch (e) {}
+  }
+  const isScribd = window.location.host.includes('scribd.com');
   const canvas = await html2canvas(element, {
     useCORS: true,
-    allowTaint: true,
+    allowTaint: false,
     scale: window.devicePixelRatio || 1,
     backgroundColor: '#ffffff',
     logging: false,
+    onclone: (clonedDoc) => {
+      if (!isScribd) return;
+      // Fix html2canvas bug: thick solid bars on scaled Scribd text-decoration underlines
+      const fixStyle = clonedDoc.createElement('style');
+      fixStyle.textContent = `
+        .outer_page a,
+        .outer_page span,
+        .outer_page .a,
+        .outer_page .text_layer * {
+          text-decoration: none !important;
+          text-decoration-line: none !important;
+        }
+      `;
+      clonedDoc.head.appendChild(fixStyle);
+    },
     // Fix for CSP error: ignore script tags completely to avoid cloning them into the iframe
     ignoreElements: (el) => {
       if (el.tagName === 'SCRIPT' || el.tagName === 'NOSCRIPT' || el.tagName === 'IFRAME') return true;
@@ -452,11 +545,45 @@ async function captureElementWithHtml2Canvas(element) {
 }
 
 /**
+ * Pause capture while the document tab is hidden so no foreign tab leaks into PDF.
+ */
+async function ensureVisible(fname) {
+  if (!document.hidden) return;
+
+  const I18nSafe = window.I18n || {};
+  const overlayT = I18nSafe[AppState.language]?.overlay || I18nSafe.tr?.overlay || {};
+  const pauseText = overlayT.feedback_pause || '⚠️ PAUSE';
+  const fallbackLoading = overlayT.states?.loading || 'Loading...';
+
+  const prevBtn = document.querySelector('#sdl-overlay .sdl-scanning') || document.getElementById(AppState.activeBtnId);
+  const titleEl = prevBtn ? (prevBtn.querySelector('.sdl-btn-title') || prevBtn.querySelector('span:first-child')) : null;
+  const prevText = titleEl ? titleEl.innerText : fallbackLoading;
+  const prevDocTitle = document.title;
+
+  Interface.updateState('loading', pauseText);
+  document.title = pauseText;
+
+  await new Promise(resolve => {
+    const handler = () => {
+      if (!document.hidden) {
+        document.removeEventListener('visibilitychange', handler);
+        resolve();
+      }
+    };
+    document.addEventListener('visibilitychange', handler);
+  });
+
+  document.title = fname ? fname.substring(0, 40) : (prevDocTitle || "Academia & Scribd");
+  Interface.updateState('loading', prevText);
+  await new Promise(r => setTimeout(r, 600)); // settle time for reflow
+}
+
+/**
  * Tiled Browser Capture
  * Captures an element in multiple segments via chrome.tabs.captureVisibleTab
  * to prevent resolution loss or text cutting caused by page shrinking.
  */
-async function captureElementTiled(element) {
+async function captureElementTiled(element, fname = '') {
   const rect = element.getBoundingClientRect();
   const dpr = window.devicePixelRatio || 1;
   const viewportH = window.innerHeight;
@@ -464,9 +591,11 @@ async function captureElementTiled(element) {
   
   // Create a master canvas to stitch parts
   const canvas = document.createElement('canvas');
-  canvas.width = Math.round(rect.width * dpr);
-  canvas.height = Math.round(rect.height * dpr);
+  canvas.width = Math.max(1, Math.round(rect.width * dpr));
+  canvas.height = Math.max(1, Math.round(rect.height * dpr));
   const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
 
   // Deep Cleanup for Academia - Hidden elements during browser capture
   const runDeepCleanup = () => {
@@ -520,37 +649,80 @@ async function captureElementTiled(element) {
 
   const totalHeight = rect.height;
   let capturedHeight = 0;
+  let anyTileCaptured = false;
+  let lastCaptureTime = 0;
+  const scroller = (!window.location.host.includes('academia.edu'))
+    ? document.querySelector('.document_scroller')
+    : null;
+  const useElementScroller = !!(scroller && scroller.scrollHeight > scroller.clientHeight);
   
   // Calculate segments
-  while (capturedHeight < totalHeight) {
+  while (capturedHeight < totalHeight - 1) {
     const remaining = totalHeight - capturedHeight;
-    const stepHeight = Math.min(viewportH - 20, remaining); // Small overlap margin
-    
-    // Scroll to the current segment
-    element.scrollIntoView({ behavior: 'instant', block: 'start' });
-    window.scrollBy(0, capturedHeight);
-    await new Promise(r => setTimeout(r, 400)); // Settle time
+    const scrollerRect = useElementScroller ? scroller.getBoundingClientRect() : null;
+    const clipTop = scrollerRect ? Math.max(0, scrollerRect.top) : 0;
+    const clipBottom = scrollerRect ? Math.min(viewportH, scrollerRect.bottom) : viewportH;
+    const visibleAreaH = Math.max(100, clipBottom - clipTop);
+
+    // Position the target slice (capturedHeight) right at clipTop
+    const curRect = element.getBoundingClientRect();
+    const desiredScrollDelta = (curRect.top - clipTop) + capturedHeight;
+    if (useElementScroller) {
+      scroller.scrollTop += desiredScrollDelta;
+      scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
+    } else {
+      window.scrollBy(0, desiredScrollDelta);
+    }
+    await new Promise(r => setTimeout(r, 350)); // Settle time
     
     // Critical Instant Check: If user switched tabs during settle time, wait here
-    if (document.hidden) await ensureVisible();
+    if (document.hidden) await ensureVisible(fname);
     
     runDeepCleanup(); // Clear Academia sidebars again just before capture
     toggleOverlay(false);
-    await new Promise(r => setTimeout(r, 100)); // Repaint buffer to ensure popup is gone
-    const res = await Utils.sendMessageAsync({ action: 'capture_tab' });
+
+    // Respect Chrome's MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND (2/sec)
+    const elapsed = Date.now() - lastCaptureTime;
+    const waitMs = Math.max(100, 560 - elapsed);
+    await new Promise(r => setTimeout(r, waitMs));
+
+    let res = await Utils.sendMessageAsync({ action: 'capture_tab' });
+    if (!res.success && res.error && res.error.includes('MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND')) {
+      await new Promise(r => setTimeout(r, 650));
+      res = await Utils.sendMessageAsync({ action: 'capture_tab' });
+    }
+    lastCaptureTime = Date.now();
     toggleOverlay(true);
     
+    let sliceHeight = Math.min(visibleAreaH, remaining);
+
     if (res.success && res.image) {
+      anyTileCaptured = true;
       await new Promise(resolve => {
         const img = new Image();
         img.onload = () => {
           const freshRect = element.getBoundingClientRect();
-          const sx = Math.round(freshRect.left * dpr);
-          const sy = Math.round(Math.max(0, freshRect.top) * dpr);
-          const sw = Math.round(freshRect.width * dpr);
-          const sh = Math.round(stepHeight * dpr);
-          
-          ctx.drawImage(img, sx, sy, sw, sh, 0, Math.round(capturedHeight * dpr), sw, sh);
+          const scaleX = img.width / window.innerWidth;
+          const scaleY = img.height / window.innerHeight;
+
+          const sliceTopOnScreen = freshRect.top + capturedHeight;
+          const visibleTop = Math.max(clipTop, sliceTopOnScreen);
+          const visibleBottom = Math.min(clipBottom, freshRect.bottom);
+          const actualVisibleH = Math.min(remaining, Math.max(0, visibleBottom - visibleTop));
+
+          if (actualVisibleH > 1) {
+            const sx = Math.max(0, Math.round(freshRect.left * scaleX));
+            const sy = Math.max(0, Math.round(visibleTop * scaleY));
+            const sw = Math.min(img.width - sx, Math.round(freshRect.width * scaleX));
+            const sh = Math.min(img.height - sy, Math.round(actualVisibleH * scaleY));
+            const dstY = Math.round(capturedHeight * dpr);
+            const dstH = Math.round(actualVisibleH * dpr);
+
+            if (sw > 0 && sh > 0) {
+              ctx.drawImage(img, sx, sy, sw, sh, 0, dstY, canvas.width, dstH);
+            }
+            sliceHeight = actualVisibleH;
+          }
           resolve();
         };
         img.onerror = resolve;
@@ -558,9 +730,15 @@ async function captureElementTiled(element) {
       });
     } else {
       console.warn('[SPD] Tiled chunk capture failed:', res.error);
+      break;
     }
     
-    capturedHeight += stepHeight;
+    if (sliceHeight <= 1) break;
+    capturedHeight += sliceHeight;
+  }
+
+  if (!anyTileCaptured) {
+    throw new Error('capture_tab failed for all tiles');
   }
   
   return canvas.toDataURL('image/jpeg', 0.85);
@@ -571,22 +749,15 @@ async function executeHQScan(mode = 'quality') {
   AppState.isProcessing = true;
 
   // Robust Fallback for HQ Scan states
-  const FallbackStates = { loading: "Cargando...", saving: "Guardando...", success: "Listo!", error: "Error: " };
-  const I18nSafe = window.I18n || { es: { overlay: { states: FallbackStates } } };
-  const T = (I18nSafe[AppState.language]?.overlay?.states) || I18nSafe.es?.overlay?.states || FallbackStates;
+  const FallbackStates = { loading: "Preparing scan...", saving: "Generating PDF...", success: "PDF Saved!", error: "Error: " };
+  const I18nSafe = window.I18n || { tr: { overlay: { states: FallbackStates } } };
+  const T = (I18nSafe[AppState.language]?.overlay?.states) || I18nSafe.tr?.overlay?.states || FallbackStates;
+
+  const activeBtnEl = document.getElementById(AppState.activeBtnId) || document.getElementById('sdl-action-btn');
+  if (activeBtnEl) activeBtnEl.classList.add('sdl-scanning');
 
   // Utilidad de zoom cross-browser: Chrome soporta `zoom`, Firefox requiere `transform:scale`
   const isFirefox = navigator.userAgent.includes('Firefox');
-  const applyZoom = (level) => {
-    if (isFirefox) {
-      // Firefox: usamos transform en el wrapper principal del documento
-      const scroller = document.querySelector('.document_scroller') || document.body;
-      scroller.style.transformOrigin = 'top left';
-      scroller.style.transform = `scale(${level})`;
-    } else {
-      document.body.style.zoom = level;
-    }
-  };
   const resetZoom = () => {
     if (isFirefox) {
       const scroller = document.querySelector('.document_scroller') || document.body;
@@ -630,32 +801,6 @@ async function executeHQScan(mode = 'quality') {
     }
   }
 
-  // --- PAUSE IF TAB IS NOT VISIBLE ---
-  const ensureVisible = async (fname) => {
-    if (!document.hidden) return;
-    
-    const prevBtn = document.querySelector('#sdl-overlay .sdl-scanning');
-    const titleEl = prevBtn ? (prevBtn.querySelector('.sdl-btn-title') || prevBtn.querySelector('span:first-child')) : null;
-    const prevText = titleEl ? titleEl.innerText : T.loading;
-
-    Interface.updateState('loading', T.feedback_pause || '⚠️ PAUSE');
-    document.title = T.feedback_pause || "⚠️ PAUSE";
-
-    await new Promise(resolve => {
-      const handler = () => {
-        if (!document.hidden) {
-          document.removeEventListener('visibilitychange', handler);
-          resolve();
-        }
-      };
-      document.addEventListener('visibilitychange', handler);
-    });
-
-    document.title = fname ? fname.substring(0, 20) : "Academia & Scribd";
-    Interface.updateState('loading', prevText);
-    await new Promise(r => setTimeout(r, 600)); // settle time for reflow
-  };
-
   Interface.updateState('loading', T.loading);
   const originalOverflow = document.body.style.overflow;
   // Abrimos el puerto keepalive antes de empezar el scan.
@@ -687,7 +832,10 @@ async function executeHQScan(mode = 'quality') {
             left: -9999px !important;
             z-index: -1 !important;
         } 
-        .document_scroller, .js-scribd-document-container { overflow: visible !important; padding: 0 !important; margin: 0 !important; } 
+        ${isAcademia
+          ? `.document_scroller, .js-scribd-document-container { overflow: visible !important; padding: 0 !important; margin: 0 !important; }`
+          : `.document_scroller { overflow-y: auto !important; padding: 0 !important; margin: 0 !important; } .js-scribd-document-container { overflow: visible !important; padding: 0 !important; margin: 0 !important; }`
+        }
         .outer_page, .outer_page_container, .outline--element { 
           margin: 0px auto !important; 
           padding: 0 !important; 
@@ -699,7 +847,7 @@ async function executeHQScan(mode = 'quality') {
           display: block !important;
           z-index: 10 !important;
         } 
-        body { background: #525659 !important; overflow: visible !important; margin: 0 !important; padding: 0 !important; }
+        body { background: #525659 !important; ${isAcademia ? 'overflow: visible !important;' : ''} margin: 0 !important; padding: 0 !important; }
         
         /* Academia Virtual Embed isolation */
         ${isAcademia ? `
@@ -767,22 +915,34 @@ async function executeHQScan(mode = 'quality') {
 
     // --- Native HQ Detection Helper ---
     const getNativeImage = async (page) => {
+      // Hybrid pages render logos/lines in SVG/img and text in an HTML overlay.
+      // Only extract a standalone image when the page has no overlaid HTML text.
+      const hasTextOverlay = (page.innerText || '').trim().length > 15;
+      if (hasTextOverlay) return null;
+
+      const pageRect = page.getBoundingClientRect();
       // 1. Academia Specific Detection (SVG/Image objects)
       if (isAcademia) {
-          // Look for SVG objects or pre-rasterized images
-          const obj = page.querySelector('object[data*=".svg"]');
-          if (obj && obj.data) {
-              const res = await Utils.sendMessageAsync({ action: 'fetch_text', url: obj.data });
-              if (res.success && res.data) {
-                  // In Academia, we prefer the SVG data which we've already learned to rasterize
-                  // However, for PDF insertion, we might want the high-res render
-                  return await captureElementWithHtml2Canvas(page); 
+          // If already inlined as SVG data URL by inlineObjectSvgs, rasterize at high resolution
+          const inlinedImg = page.querySelector('img[src^="data:image/svg+xml"]');
+          if (inlinedImg && inlinedImg.src) {
+              const rasterized = await PDFHandler.rasterizeImageDataUrl(inlinedImg.src, pageRect.width, pageRect.height);
+              if (rasterized) return rasterized;
+          }
+          // Check for single full-page image inside Academia page
+          const pageImgs = Array.from(page.querySelectorAll('img'))
+            .filter(img => img.getBoundingClientRect().width > 100 && img.getBoundingClientRect().height > 100);
+          if (pageImgs.length === 1 && pageImgs[0].src) {
+              if (pageImgs[0].src.startsWith('data:image/')) {
+                  return await PDFHandler.rasterizeImageDataUrl(pageImgs[0].src, pageRect.width, pageRect.height);
+              }
+              if (pageImgs[0].src.startsWith('http')) {
+                  const res = await Utils.sendMessageAsync({ action: 'fetch_image', url: pageImgs[0].src });
+                  if (res.success && res.data) {
+                      return await PDFHandler.rasterizeImageDataUrl(res.data, pageRect.width, pageRect.height);
+                  }
               }
           }
-          // If already inlined as img
-          const inlinedImg = page.querySelector('img[src^="data:image/svg+xml"]');
-          if (inlinedImg) return inlinedImg.src;
-
           return null;
       }
       
@@ -792,12 +952,42 @@ async function executeHQScan(mode = 'quality') {
 
       if (imgEls.length === 1) {
         const imgEl = imgEls[0];
+        if (imgEl.src && imgEl.src.startsWith('data:image/')) {
+          return imgEl.src;
+        }
         if (imgEl.src && imgEl.src.startsWith('http')) {
           const res = await Utils.sendMessageAsync({ action: 'fetch_image', url: imgEl.src });
           if (res.success && res.data) return res.data;
         }
       }
       return null;
+    };
+
+    const hasPageContent = (page) => {
+      if (!page) return false;
+      if (page.innerText && page.innerText.trim().length > 0) return true;
+      if (page.querySelector('img, canvas, svg, object[data*=".svg"], .image_layer, .text_layer, .newpage, .absimg')) return true;
+      return false;
+    };
+
+    const waitForPageHydration = async (page) => {
+      const scroller = !isAcademia ? document.querySelector('.document_scroller') : null;
+      const maxAttempts = isAcademia ? 12 : 24; // up to ~6s for Scribd lazy-loaded pages
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        if (hasPageContent(page)) return true;
+
+        page.scrollIntoView({ behavior: 'instant', block: 'center' });
+        if (scroller && scroller.scrollHeight > scroller.clientHeight) {
+          const delta = (attempt % 2 === 0) ? 15 : -15;
+          scroller.scrollTop += delta;
+          scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
+        } else {
+          window.scrollBy(0, (attempt % 2 === 0) ? 10 : -10);
+          window.dispatchEvent(new Event('scroll'));
+        }
+        await new Promise(r => setTimeout(r, 250));
+      }
+      return hasPageContent(page);
     };
 
     for (let chunk = 0; chunk < totalChunks; chunk++) {
@@ -815,33 +1005,34 @@ async function executeHQScan(mode = 'quality') {
         page.scrollIntoView({ behavior: 'instant', block: 'center' });
         await ensureVisible(fname);
 
-        // Trigger lazy-loading for Scribd embeds with a "Super-Jiggle"
+        // Trigger lazy-loading for Scribd embeds and wait until page DOM actually hydrates
         if (!isAcademia) {
-            const scroller = document.querySelector('.document_scroller') || window;
-            const scrollTarget = (scroller === window) ? window : scroller;
-            
-            // Move container specifically
-            if (scrollTarget.scrollBy) {
-                scrollTarget.scrollBy(0, 10);
-                await new Promise(r => setTimeout(r, 50));
-                scrollTarget.scrollBy(0, -10);
+            const scroller = document.querySelector('.document_scroller');
+            if (scroller && scroller.scrollHeight > scroller.clientHeight) {
+                scroller.scrollTop += 10;
+                scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
+                await new Promise(r => setTimeout(r, 80));
+                scroller.scrollTop -= 10;
+                scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
+            } else {
+                window.scrollBy(0, 5);
+                window.dispatchEvent(new Event('scroll'));
+                await new Promise(r => setTimeout(r, 80));
+                window.scrollBy(0, -5);
+                window.dispatchEvent(new Event('scroll'));
             }
-            // Traditional window jiggle as backup
-            window.scrollBy(0, 2);
-            await new Promise(r => setTimeout(r, 100));
-            window.scrollBy(0, -2);
-            await new Promise(r => setTimeout(r, 200));
         }
 
-        // 2. Definitive Fix for Academia: Inline SVG Objects and then Preload Images
+        await waitForPageHydration(page);
+
+        // 2. Hydrate lazy images, inline SVG objects, preload cross-origin images, then wait for decode
+        Utils.hydrateLazyImages(page);
         await Utils.inlineObjectSvgs(page);
         await Utils.preloadExternalImages(page);
-        
-        // Wait for all images in the container to actually load
         await Utils.waitForImages(page);
         
         // Final settle time 
-        await new Promise(r => setTimeout(r, isAcademia ? 800 : 2000));
+        await new Promise(r => setTimeout(r, isAcademia ? 600 : 500));
 
         // Get dimensions for scaling
         const rect = page.getBoundingClientRect();
@@ -850,29 +1041,30 @@ async function executeHQScan(mode = 'quality') {
         let captureSuccess = false;
         let captureData = null;
 
-        // Try Native HQ if requested
-        if (mode === 'native' && !isAcademia) {
+        // Try Native HQ first for 'native' and 'quality' (Smart Scan) on pure-image pages
+        if (mode === 'native' || mode === 'quality') {
             const nativeData = await getNativeImage(page);
             if (nativeData) {
                 captureData = nativeData;
                 captureSuccess = true;
-            } else {
+            } else if (mode === 'native') {
                 console.log('[SPD] Native HQ fallback for page', i + 1);
             }
         }
 
-        // Try Tiled Browser Capture if requested
-        if (!captureSuccess && mode === 'fit') {
+        // Use real Tiled Browser Capture for 'fit' AND for hybrid Scribd pages
+        // (html2canvas breaks Scribd's CSS clip:rect() image sprites & scaled fonts)
+        if (!captureSuccess && (mode === 'fit' || !isAcademia)) {
             try {
-              captureData = await captureElementTiled(page);
+              captureData = await captureElementTiled(page, fname);
               captureSuccess = true;
             } catch (err) {
-              console.log('[SPD] Tiled capture fallback on page', i + 1);
+              console.log('[SPD] Tiled capture fallback on page', i + 1, err);
             }
         }
 
         if (!captureSuccess) {
-            // Unified HTML2Canvas capture for all sites (Academia and Scribd)
+            // HTML2Canvas capture (primary for hybrid Academia pages, fallback for Scribd)
             try {
               captureData = await captureElementWithHtml2Canvas(page);
               captureSuccess = true;
@@ -926,14 +1118,20 @@ async function executeHQScan(mode = 'quality') {
     Interface.updateState('success', T.success);
 
     // Cleanup: cerramos el keepalive y restauramos el estado de la página
+    if (activeBtnEl) activeBtnEl.classList.remove('sdl-scanning');
     keepalivePort?.disconnect();
     resetZoom();
     document.body.style.overflow = originalOverflow || '';
     document.getElementById('spd-clean-style')?.remove();
-    setTimeout(() => { AppState.isProcessing = false; document.getElementById('sdl-overlay')?.remove(); }, 5000);
+    const finishedBtnId = AppState.activeBtnId;
+    setTimeout(() => {
+      AppState.isProcessing = false;
+      Interface.resetButton(finishedBtnId);
+    }, 3000);
 
   } catch (e) {
     console.error(e);
+    if (activeBtnEl) activeBtnEl.classList.remove('sdl-scanning');
     keepalivePort?.disconnect();
     resetZoom();
     document.body.style.overflow = originalOverflow || '';
@@ -947,6 +1145,11 @@ async function executeHQScan(mode = 'quality') {
 async function activateDownloadMode() {
   const docId = Utils.getDocumentId();
   if (docId) {
+    // Re-capture and persist fresh document title right before navigating to /embeds/
+    const freshTitle = Utils.getCleanFilename();
+    if (freshTitle && freshTitle !== 'documento') {
+      Utils.saveDocName(docId, freshTitle, window.location.href);
+    }
     Interface.updateState('loading', 'Yönlendiriliyor...');
     // Redirect to the embeds view which is cleaner and fully supported by our HQ engine
     window.location.href = `https://www.scribd.com/embeds/${docId}/content?start_page=1&view_mode=scroll&access_key=key-dummy`;
@@ -967,11 +1170,15 @@ async function executeAcademiaDownload() {
     Interface.updateState('loading', T.states.loading);
     const url = window.location.href;
 
-    // Step 1: Parse
+    // Step 1: Parse & request PDF format
     Interface.updateState('fetching', T.states.fetching);
     const paperData = await window.AcademiaLogic.parsePaper(url);
     const docId = paperData.documentId;
-    const title = Utils.getCleanFilename() || paperData.title || 'Academia_Document';
+    const detectedName = Utils.getCleanFilename();
+    const title = (detectedName && detectedName !== 'documento')
+      ? detectedName
+      : (paperData.title ? sanitizeFilename(paperData.title) : 'Academia_Document');
+    await window.AcademiaLogic.updateFormat(docId, 'pdf');
 
     // Step 2: Poll
     Interface.updateState('polling', T.states.polling);
@@ -987,7 +1194,11 @@ async function executeAcademiaDownload() {
       throw new Error(downloadRes?.error || 'Download failed');
     }
 
-    setTimeout(() => { AppState.isProcessing = false; }, 3000);
+    const finishedBtnId = AppState.activeBtnId;
+    setTimeout(() => {
+      AppState.isProcessing = false;
+      Interface.resetButton(finishedBtnId);
+    }, 3000);
 
   } catch (e) {
     console.error('[Academia] Error:', e);
@@ -1010,32 +1221,57 @@ async function executeScribdDownload() {
     targetUrl = `https://www.scribd.com/document/${docId}/${slug}`;
   }
 
-  Interface.updateState('loading', 'Bağlanılıyor...');
+  const I18nSafe = window.I18n || {};
+  const toastT = I18nSafe[AppState.language]?.toast || I18nSafe.tr?.toast || {};
+  Interface.updateState('loading', toastT.init?.desc || 'Bağlanılıyor...');
   
-  Utils.sendMessageAsync({ 
+  const res = await Utils.sendMessageAsync({ 
     action: "open_external_downloader", 
     docUrl: targetUrl, 
     docName: freshName 
   });
+
+  if (!res || !res.success) {
+    AppState.isProcessing = false;
+    Interface.updateState('error', res?.error || 'Bağlantı başarısız');
+  }
 }
 
 function sanitizeFilename(name) { 
-  // Remove forbidden FS characters but keep Turkish and other Unicode chars
-  return name.replace(/[\\/?%*:|"<>\x00-\x1f]/g, '').trim(); 
+  // Normalize Unicode (NFC merges decomposed Turkish/diacritic chars) and remove forbidden FS chars
+  return String(name || '')
+    .normalize('NFC')
+    .replace(/[\\/?%*:|"<>\x00-\x1f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim(); 
 }
 
 // --- UI Interface ---
 
 const Interface = {
+  _listenerController: null,
+  _storageListenerRegistered: false,
+
+  cleanupListeners: () => {
+    if (Interface._listenerController) {
+      Interface._listenerController.abort();
+      Interface._listenerController = null;
+    }
+  },
+
+  removeOverlay: () => {
+    Interface.cleanupListeners();
+    document.getElementById('sdl-overlay')?.remove();
+  },
+
+  toggleFocusTabBtn: (show) => {
+    const focusBtn = document.getElementById('sdl-focus-tab-btn');
+    if (focusBtn) focusBtn.hidden = !show;
+  },
+
   render: async () => {
     const existing = document.getElementById('sdl-overlay');
     const currentName = AppState.cachedName || "";
-    const isAcademia = window.location.host.includes('academia.edu');
-    
-    // Improved viewer detection for Academia
-    const hasViewer = isAcademia 
-      ? !!document.querySelector('.outer_page, .outer-page, [id^="outer_page_"], .js-scribd-document-container') 
-      : true;
 
     if (existing) {
       if (currentName && currentName !== "documento") return;
@@ -1121,6 +1357,12 @@ const Interface = {
 
     const overlay = document.createElement('div');
     overlay.id = 'sdl-overlay';
+    if (lang === 'ar') {
+      overlay.dir = 'rtl';
+      overlay.classList.add('sdl-rtl');
+    } else {
+      overlay.dir = 'ltr';
+    }
 
     const headerTitle = isAcademia ? (T.title_academia || "Academia Downloader") : T.title;
 
@@ -1129,13 +1371,14 @@ const Interface = {
                 <div class="sdl-header">
                     <span class="sdl-brand">${headerTitle}</span>
                     <div class="sdl-controls">
-                        <button class="sdl-minimize" title="Minimize">−</button>
+                        <button class="sdl-minimize" type="button" title="Minimize">−</button>
                     </div>
                 </div>
                 <div class="sdl-info-grid">
-                    <div class="sdl-row"><span class="sdl-label">${T.id}</span><span class="sdl-value">${docId}</span></div>
-                    <div class="sdl-row"><span class="sdl-label">${T.file}</span><span class="sdl-value sdl-truncate" title="${docName}">${docName}</span></div>
+                    <div class="sdl-row"><span class="sdl-label">${T.id}</span><span class="sdl-value" id="sdl-doc-id"></span></div>
+                    <div class="sdl-row"><span class="sdl-label">${T.file}</span><span class="sdl-value sdl-truncate" id="sdl-doc-name"></span></div>
                     <div id="sdl-progress-status" class="sdl-progress-status"></div>
+                    <button id="sdl-focus-tab-btn" class="sdl-focus-tab-btn" type="button" hidden>${T.show_tab || 'Doğrulama Sekmesini Göster'}</button>
         `;
 
     // Declaradas antes del if/else: el handler de mainBtn.onclick las usa
@@ -1297,14 +1540,36 @@ const Interface = {
     }
 
     overlay.innerHTML = contentHtml;
+
+    // Safely assign untrusted page metadata via textContent / properties (prevents HTML injection)
+    const docIdEl = overlay.querySelector('#sdl-doc-id');
+    if (docIdEl) docIdEl.textContent = docId;
+    const docNameEl = overlay.querySelector('#sdl-doc-name');
+    if (docNameEl) {
+      docNameEl.textContent = docName;
+      docNameEl.title = docName;
+    }
+
     document.body.appendChild(overlay);
 
     const nativeBtn = document.getElementById('sdl-hq-native-btn');
     const fitBtn = document.getElementById('sdl-hq-fit-btn');
     const bridgeBtn = document.getElementById('sdl-bridge-btn');
     const mainBtn = document.getElementById('sdl-action-btn');
+    const focusTabBtn = document.getElementById('sdl-focus-tab-btn');
     const card = overlay.querySelector('.sdl-card');
     const dragHeader = overlay.querySelector('.sdl-header');
+
+    if (focusTabBtn) {
+      focusTabBtn.onclick = () => {
+        Utils.sendMessageAsync({ action: "focus_autopilot_tab" });
+      };
+    }
+
+    // Abort previous global listeners if any before binding fresh ones
+    Interface.cleanupListeners();
+    Interface._listenerController = new AbortController();
+    const listenerSignal = Interface._listenerController.signal;
 
     // --- Drag and Drop Logic ---
     let isDragging = false;
@@ -1350,12 +1615,13 @@ const Interface = {
         overlay.style.left = safeX + 'px';
         overlay.style.right = 'auto';
         overlay.style.bottom = 'auto';
-    });
+    }, { signal: listenerSignal });
 
     window.addEventListener('mouseup', () => {
         if (!isDragging) return;
         isDragging = false;
         overlay.classList.remove('sdl-no-transition');
+        card.style.transition = '';
         dragHeader.style.cursor = 'pointer';
         document.body.style.userSelect = 'auto';
         
@@ -1363,7 +1629,7 @@ const Interface = {
         chrome.storage.local.set({ 
             'sdl_pos': { top: overlay.style.top, left: overlay.style.left } 
         });
-    });
+    }, { signal: listenerSignal });
 
     // Handle Window Resize to keep popup visible
     window.addEventListener('resize', () => {
@@ -1383,7 +1649,7 @@ const Interface = {
             
             chrome.storage.local.set({ 'sdl_pos': { top: overlay.style.top, left: overlay.style.left } });
         }
-    });
+    }, { signal: listenerSignal });
 
       // Check for saved position (or set default bottom-right position)
       chrome.storage.local.get(['sdl_pos'], (res) => {
@@ -1408,11 +1674,11 @@ const Interface = {
         // Final boundary check guard
         setTimeout(() => {
             const rect = card.getBoundingClientRect();
-            const maxTop = window.innerHeight - card.offsetHeight;
-            const maxLeft = window.innerWidth - card.offsetWidth;
-            if (rect.top > maxTop || rect.left > maxLeft || rect.top < 0 || rect.left < 0) {
-               overlay.style.top = Math.max(15, Math.min(rect.top, maxTop - 20)) + 'px';
-               overlay.style.left = Math.max(15, Math.min(rect.left, maxLeft - 20)) + 'px';
+            const maxTop = Math.max(10, window.innerHeight - card.offsetHeight - 10);
+            const maxLeft = Math.max(10, window.innerWidth - card.offsetWidth - 10);
+            if (rect.top > maxTop || rect.left > maxLeft || rect.top < 10 || rect.left < 10) {
+               overlay.style.top = Math.max(10, Math.min(rect.top, maxTop)) + 'px';
+               overlay.style.left = Math.max(10, Math.min(rect.left, maxLeft)) + 'px';
             }
         }, 300);
     });
@@ -1426,6 +1692,13 @@ const Interface = {
         if (!isEmbed && !isAcademia) {
           activateDownloadMode();
         } else {
+          if (isLargeDoc) {
+            const hqToast = document.getElementById('sdl-hq-toast');
+            if (hqToast && T.hq_long_warning) {
+              hqToast.textContent = T.hq_long_warning;
+              hqToast.hidden = false;
+            }
+          }
           executeHQScan();
         }
       };
@@ -1455,9 +1728,6 @@ const Interface = {
         }
       };
     }
-
-    const closeBtn = overlay.querySelector('.sdl-close');
-    if (closeBtn) closeBtn.onclick = () => overlay.remove();
 
     const header = overlay.querySelector('.sdl-header');
     if (header) {
@@ -1511,40 +1781,41 @@ const Interface = {
             card.classList.remove('sdl-no-transition');
 
             if (isExpanding) {
-              // BÜYÜTÜLÜRKEN: Hafızadaki (memory) pozisyona ve boyuta birebir geri dön
+              // BÜYÜTÜLÜRKEN: Doğal yüksekliği koru (sabit height kilidi scrollbar oluşturmasın)
+              card.style.height = '';
+              card.style.width = '';
+
               const memTop = overlay.dataset.memTop;
               const memLeft = overlay.dataset.memLeft;
-              const memHeight = overlay.dataset.memHeight || (Math.min(Math.max(card.scrollHeight || 0, 620), viewportH - 40) + 'px');
-              const memWidth = overlay.dataset.memWidth || '340px';
+              const naturalHeight = card.offsetHeight || parseInt(overlay.dataset.memHeight) || 520;
+              const naturalWidth = card.offsetWidth || 340;
 
-              // Ekrana sığıp sığmadığını güvenlik amacıyla son kez test et
-              const tTop = parseInt(memTop) || overlay.getBoundingClientRect().top;
-              const tHeight = parseInt(memHeight) || 0;
-              let safeTop = tTop;
+              const tTop = parseInt(memTop);
+              const tLeft = parseInt(memLeft);
+              const maxTop = Math.max(10, viewportH - naturalHeight - 10);
+              const maxLeft = Math.max(10, viewportW - naturalWidth - 10);
 
-              if (tTop + tHeight > viewportH - 10) {
-                 safeTop = Math.max(10, viewportH - tHeight - 40);
-              }
+              const safeTop = Math.max(10, Math.min(isNaN(tTop) ? maxTop : tTop, maxTop));
+              const safeLeft = Math.max(10, Math.min(isNaN(tLeft) ? maxLeft : tLeft, maxLeft));
 
               overlay.style.top = safeTop + 'px';
-              overlay.style.left = memLeft || overlay.style.left;
-              card.style.height = memHeight;
-              card.style.width = memWidth;
+              overlay.style.left = safeLeft + 'px';
             } else {
-              // KÜÇÜLTÜLÜRKEN: CSS .sdl-minimized class'ı yüksekliği zaten auto ve 240px yapıyor.
-              // Biz sadece yeni oluşan tam net boyutu okuyoruz (padding, margin dahil)
+              // KÜÇÜLTÜLÜRKEN: Sabit inline boyutları temizle, CSS .sdl-minimized yönetsin
+              card.style.height = '';
+              card.style.width = '';
               const targetHeight = card.offsetHeight;
               const targetWidth = 240;
               
               // --- MINIMIZE SNAPPING (Köşelere Yapışma) ---
               const rect = overlay.getBoundingClientRect();
               const centerX = rect.left + rect.width / 2;
-              const newTop = viewportH - targetHeight - 20;
+              const newTop = Math.max(10, viewportH - targetHeight - 20);
               let newLeft = 20; // Default: Bottom Left
               
               if (centerX > viewportW / 2) {
                 // If it is mostly on the right side, snap to Bottom Right
-                newLeft = viewportW - targetWidth - 20;
+                newLeft = Math.max(10, viewportW - targetWidth - 20);
               }
               
               overlay.style.top = newTop + 'px';
@@ -1560,13 +1831,43 @@ const Interface = {
       };
     }
 
-    // Listen for language changes live
-    chrome.storage.onChanged.addListener((changes) => {
-      if (changes.language) {
-        overlay.remove();
-        Interface.render();
+    // Register storage listener once to avoid stacking on re-renders
+    if (!Interface._storageListenerRegistered) {
+      Interface._storageListenerRegistered = true;
+      chrome.storage.onChanged.addListener((changes) => {
+        if (changes.language) {
+          Interface.removeOverlay();
+          Interface.render();
+        }
+      });
+    }
+  },
+
+  _getButtonLabelEl: (btn) => {
+    if (!btn) return null;
+    return btn.querySelector('.sdl-btn-title') || btn.querySelector('span:first-child');
+  },
+
+  resetButton: (btnId) => {
+    const btn = document.getElementById(btnId || AppState.activeBtnId) || document.getElementById('sdl-action-btn');
+    if (btn) {
+      const labelEl = Interface._getButtonLabelEl(btn);
+      if (labelEl && btn.dataset.origLabel) {
+        labelEl.innerText = btn.dataset.origLabel;
       }
-    });
+      btn.disabled = false;
+      btn.style.cursor = 'pointer';
+      btn.style.removeProperty('background');
+      btn.classList.remove('sdl-pulse-success', 'sdl-scanning');
+    }
+    const statusEl = document.getElementById('sdl-progress-status');
+    if (statusEl) {
+      statusEl.innerText = '';
+      statusEl.style.color = '';
+    }
+    const fill = document.getElementById('sdl-progress-fill');
+    if (fill) fill.style.width = '0%';
+    Interface.toggleFocusTabBtn(false);
   },
 
   updateState: (state, text) => {
@@ -1576,19 +1877,36 @@ const Interface = {
     if (statusEl) statusEl.innerText = text;
 
     if (activeBtn) {
-      activeBtn.querySelector('span:first-child').innerText = text;
-      if (state === 'loading') { activeBtn.disabled = true; activeBtn.style.cursor = 'wait'; }
+      const labelEl = Interface._getButtonLabelEl(activeBtn);
+      if (labelEl) {
+        if (!activeBtn.dataset.origLabel) {
+          activeBtn.dataset.origLabel = labelEl.innerText;
+        }
+        labelEl.innerText = text;
+      }
+      if (state === 'loading') {
+        activeBtn.disabled = true;
+        activeBtn.style.cursor = 'wait';
+        activeBtn.style.removeProperty('background');
+        if (statusEl) statusEl.style.color = '';
+      }
+      if (state === 'idle') {
+        activeBtn.disabled = false;
+        activeBtn.style.cursor = 'pointer';
+        activeBtn.style.removeProperty('background');
+        if (statusEl) statusEl.style.color = '';
+      }
       if (state === 'error') { 
-          activeBtn.style.background = '#ff5252'; 
+          activeBtn.style.setProperty('background', '#dc2626', 'important'); 
           activeBtn.disabled = false; 
           activeBtn.style.cursor = 'pointer'; 
-          if (statusEl) statusEl.style.color = '#ff5252';
+          if (statusEl) statusEl.style.color = '#f87171';
       }
       if (state === 'success') { 
-          activeBtn.style.background = '#00e676'; 
+          activeBtn.style.setProperty('background', '#047857', 'important'); 
           activeBtn.classList.add('sdl-pulse-success'); 
           activeBtn.disabled = true;
-          if (statusEl) statusEl.style.color = '#00e676';
+          if (statusEl) statusEl.style.color = '#34d399';
       }
     }
   },
@@ -1599,7 +1917,13 @@ const Interface = {
 
     if (fill) fill.style.width = `${percent}%`;
     if (statusEl && text) statusEl.innerText = text;
-    if (text && activeBtn) activeBtn.querySelector('span:first-child').innerText = text;
+    const labelEl = Interface._getButtonLabelEl(activeBtn);
+    if (text && labelEl) {
+      if (activeBtn && !activeBtn.dataset.origLabel) {
+        activeBtn.dataset.origLabel = labelEl.innerText;
+      }
+      labelEl.innerText = text;
+    }
   }
 };
 
@@ -1608,17 +1932,26 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === "update_autopilot_ui") {
     // Sync with overlay UI
     const pct = Math.min(100, (request.step / 4) * 100);
+    const isFinalSuccess = request.type === 'success' && request.step >= 4;
     Interface.updateProgress(pct, request.status || request.title);
+    Interface.toggleFocusTabBtn(!!request.showTabBtn && !isFinalSuccess && request.type !== 'error');
     
-    if (request.type === 'success') {
+    if (isFinalSuccess) {
       Interface.updateState('success', request.status || 'Başarılı!');
-      setTimeout(() => { AppState.isProcessing = false; }, 3000);
+      const finishedBtnId = AppState.activeBtnId;
+      setTimeout(() => {
+        AppState.isProcessing = false;
+        Interface.resetButton(finishedBtnId);
+      }, 3000);
     } else if (request.type === 'error') {
-      Interface.updateState('error', 'Hata oluştu');
+      Interface.updateState('error', request.title || 'Hata oluştu');
       AppState.isProcessing = false;
     } else {
       Interface.updateState('loading', request.status || request.title);
     }
+  } else if (request.action === "autopilot_closed") {
+    AppState.isProcessing = false;
+    Interface.resetButton(AppState.activeBtnId);
   }
 });
 
